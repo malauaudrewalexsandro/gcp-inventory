@@ -163,7 +163,16 @@ def init_clients(need_storage):
             CHECKS = CHECKS - {"traffic"}
 
 
+def _api_disabled(e):
+    t = str(e)
+    return "has not been used in project" in t or "SERVICE_DISABLED" in t or "it is disabled" in t
+
+
 def err(project, step, e):
+    if _api_disabled(e):
+        # API belum aktif di project ini = tidak ada resource, bukan error
+        log.info("[%s] %s dilewati: API tidak aktif", project, step)
+        return
     msg = f"{type(e).__name__}: {e}".replace("\n", " ")[:300]
     ERRORS.append({"project_id": project, "step": step, "error": msg})
     log.warning("[%s] %s gagal: %s", project, step, msg)
