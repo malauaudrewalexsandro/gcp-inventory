@@ -1,0 +1,10 @@
+google-cloud-resource-manager
+google-cloud-billing
+google-cloud-run
+google-cloud-iam
+google-cloud-storage
+google-cloud-api-keys
+google-cloud-org-policy
+google-auth
+requests
+openpyxl

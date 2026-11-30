@@ -1,0 +1,10 @@
+.venv/
+out/
+archive/
+__pycache__/
+*.pyc
+*.csv
+*.xlsx
+*.json
+.env
+*.key
