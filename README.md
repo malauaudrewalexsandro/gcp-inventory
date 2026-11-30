@@ -1,50 +1,52 @@
-# GCP Inventory (READ-ONLY)
+# GCP Inventory v4 (READ-ONLY)
 
-Script audit inventory Google Cloud. Hanya MEMBACA. Tidak membuat, mengubah, atau menghapus resource.
-Satu-satunya "tulis" adalah file hasil: ke folder `out/` (mode --local) atau ke bucket Cloud Storage (mode job).
+Audit inventory dan keamanan Google Cloud. Hanya MEMBACA resource yang diaudit.
+Penulisan hanya ke hasil: folder `out/` (--local), bucket Cloud Storage (mode job), dan (opsional) dataset BigQuery.
 
 ## Isi
-- inventory.py   : script utama
-- to_csv.py      : ubah inventory.json menjadi 1 CSV + 1 Excel rapi
-- requirements.txt
+- inventory.py : script utama
+- to_csv.py    : inventory.json -> 1 CSV + 1 Excel rapi
+- requirements.txt, Dockerfile, .dockerignore
 
-## Uji coba (cara tercepat: Cloud Shell, tanpa deploy, tanpa key)
-1. Buka Cloud Shell (console.cloud.google.com, ikon >_ kanan atas), upload semua file ini ke home.
-2. Jalankan:
+## Yang baru di v4
+1. **Scope**: `--scope organizations/ID` | `folders/ID` | `projects/ID` (boleh beberapa, pisah koma; atau env SCOPE).
+   Folder ditelusuri rekursif. Tanpa scope = semua project yang terlihat oleh akun.
+2. **Deteksi role admin lebih luas**: nama role berakhiran Admin/admin (compute.admin, storage.admin, bigquery.admin,
+   compute.instanceAdmin.v1, dst) + 4 role IAM lama. Tambahan sendiri: env ADMIN_ROLES_EXTRA.
+3. **Custom role**: isi izin tiap role dibaca. Role (bawaan atau custom) yang memuat izin berbahaya
+   (`*.setIamPolicy`, `iam.serviceAccounts.actAs`, `getAccessToken`, `signBlob/signJwt`, `iam.serviceAccountKeys.create`,
+   `iam.roles.create/update`, `orgpolicy.policy.set`, `*.projects.delete`) diberi flag `RISKY_PERMISSIONS`,
+   walau namanya tidak mengandung "admin". Tambahan: env RISKY_PERMISSIONS_EXTRA. Dataset baru: `roles`.
+4. **IAM warisan**: IAM di level folder dan organisasi (dataset `iam_hierarchy`), diwarisi semua project di bawahnya.
+5. **Org Policy**: ditambah `iam.managed.disableServiceAccountKeyCreation` (versi managed), upload key, OS Login,
+   public access prevention GCS, public IP Cloud SQL, dll (10 constraint). Tambahan: env ORG_CONSTRAINTS_EXTRA="nama:bool,nama2:list".
+6. **BigQuery (opsional)**: `--bq-dataset project.dataset` (atau env BQ_DATASET). Tiap run di-APPEND (ada run_id, run_at, scope),
+   tabel dibuat otomatis, dataset harus sudah ada. Semua kolom STRING kecuali run_at (TIMESTAMP). BELUM diuji ke BigQuery asli.
 
-    cd ~/gcp-inventory
-    python3 -m venv .venv && source .venv/bin/activate
-    pip install -q -r requirements.txt
-    export PROJECT_ID=<project-yang-dipakai-Cloud-Shell>
-    python inventory.py --local --force
+## Uji coba
+    python -m venv .venv ; .venv\Scripts\Activate.ps1        (Windows)   |  source .venv/bin/activate (Linux/Cloud Shell)
+    pip install -r requirements.txt
+    gcloud auth application-default login
+    gcloud auth application-default set-quota-project <project-id>
+    python inventory.py --local --force --scope organizations/<ORG_ID>
     python to_csv.py
 
-3. Hasil ada di out/YYYY/MM/DD/ : inventory.json, inventory_report.csv, inventory_report.xlsx
-   (download lewat menu titik tiga di Cloud Shell -> Download).
-
-Script memakai akun yang sedang login di Cloud Shell, jadi hanya project yang bisa dilihat akun itu yang masuk laporan.
-Untuk cakupan seluruh organisasi, akun/robot perlu role read-only di level Organization.
+Hasil: out/YYYY/MM/DD/inventory.json, inventory_report.csv, inventory_report.xlsx
 
 ## Opsi
-    --local        tulis ke ./out (tanpa bucket)
-    --force        abaikan aturan hanya minggu ke-1/ke-3
-    --limit N      batasi N project (untuk tes cepat)
-    --checks LIST  pilih pengecekan tambahan: apikeys,orgpolicy,traffic (default semuanya)
-    --no-audit     lewati audit service account / key / IAM
-    --split        mode lama: banyak file JSON+CSV
+    --scope S        batasi cakupan (lihat di atas)
+    --bq-dataset D   tulis juga ke BigQuery (project.dataset)
+    --checks LIST    apikeys,orgpolicy,traffic,roles,hierarchy (default: semuanya)
+    --local --force --limit N --no-audit --split
 
-## Yang dicek
-Project + billing, Cloud Run (service & job), Service Account, key user-managed (umur), IAM binding
-(flag: role primitif, admin, domain eksternal, public, member terhapus), API Keys tanpa restriksi (isi key tidak diambil),
-Org Policy kunci, trafik API AI 30 hari (generativelanguage/aiplatform; flag spike 200/429).
+## Flag
+IAM: PRIMITIVE_ROLE, ADMIN_ROLE, CUSTOM_ROLE (informasi), RISKY_PERMISSIONS, EXTERNAL_DOMAIN, PUBLIC, DELETED_MEMBER, SA_WITH_PRIMITIVE_ROLE
+Key SA: USER_MANAGED_KEY, KEY_OLDER_THAN_90D, NO_EXPIRY
+API key: UNRESTRICTED_API, NO_APP_RESTRICTION, EMPTY_APP_RESTRICTION (AI_API_ALLOWED = informasi)
+Org Policy: NOT_ENFORCED | Trafik AI: HAS_429, SPIKE_200, SPIKE_429
 
-## Role read-only yang dibutuhkan (untuk cakupan organisasi)
-Organization: roles/browser, roles/resourcemanager.folderViewer, roles/cloudasset.viewer, roles/iam.securityReviewer,
-roles/run.viewer, roles/serviceusage.apiKeysViewer, roles/orgpolicy.policyViewer, roles/monitoring.viewer
-Billing account: roles/billing.viewer
-(Untuk mode job terjadwal: roles/run.invoker pada Cloud Run Job.)
-
-## Mode terjadwal (sudah berjalan di prj-rnd-metrodata)
-Cloud Run Job `gcp-inventory-job` (region asia-southeast2) dipicu Cloud Scheduler tiap Rabu 01:00 WIB;
-script hanya berjalan di Rabu minggu ke-1 dan ke-3 tiap bulan. Hasil: JSON di bucket privat, folder tahun/bulan/hari.
-Image dibangun dari Dockerfile + requirements.txt, disimpan di Artifact Registry. Service account ter-attach, tanpa JSON key.
+## Role read-only yang dibutuhkan
+Organization/folder: browser, resourcemanager.folderViewer, iam.securityReviewer, run.viewer, serviceusage.apiKeysViewer,
+orgpolicy.policyViewer, monitoring.viewer, (cloudasset.viewer untuk rencana berikutnya). Billing account: billing.viewer.
+Mode job: run.invoker pada job. BigQuery (jika dipakai): bigquery.dataEditor pada dataset + bigquery.jobUser pada project.
+Jika scope menghasilkan 0 project dengan error "scope:list_projects/list_folders", role melihat project/folder belum ada.

@@ -29,6 +29,12 @@ MAP = {
         "", r.get("flags"), r.get("created")),
  "iam_bindings": lambda r: ("IAM", r["project_id"], r.get("member"), r.get("member_type"),
         r.get("role"), "kondisional" if r.get("has_condition") else "", r.get("flags"), ""),
+ "iam_hierarchy": lambda r: ("IAM WARISAN", r.get("resource"), r.get("member"), r.get("member_type"),
+        j(r.get("role"), r.get("resource_type"), r.get("display_name")),
+        "kondisional" if r.get("has_condition") else "", r.get("flags"), ""),
+ "roles": lambda r: ("ROLE", "", r.get("role"), r.get("role_type"),
+        j(r.get("title"), "izin=" + str(r.get("permission_count", "")), "berisiko=" + lst(r.get("risky_permissions"))),
+        "", r.get("flags"), ""),
  "api_keys": lambda r: ("API KEY", r["project_id"], r.get("display_name"), r.get("app_restriction"),
         j("apis=" + lst(r.get("allowed_apis")), "ips=" + lst(r.get("allowed_ips")), "referrers=" + lst(r.get("allowed_referrers"))),
         "", r.get("flags"), r.get("created")),
@@ -41,7 +47,7 @@ MAP = {
         "", r.get("flags"), r.get("peak_time")),
  "errors": lambda r: ("ERROR", r.get("project_id"), r.get("step"), "error", r.get("error"), "", "", ""),
 }
-ORDER = ["projects", "cloudrun", "service_accounts", "sa_keys", "iam_bindings",
+ORDER = ["projects", "cloudrun", "service_accounts", "sa_keys", "iam_bindings", "iam_hierarchy", "roles",
          "api_keys", "org_policies", "ai_traffic", "errors"]
 
 def main():
@@ -83,7 +89,8 @@ def make_xlsx(data, rows, dst):
     thin = Side(style="thin", color="D0D5DD")
     box = Border(top=thin, bottom=thin, left=thin, right=thin)
     RISK = {"PRIMITIVE_ROLE", "ADMIN_ROLE", "EXTERNAL_DOMAIN", "PUBLIC", "DELETED_MEMBER", "SA_WITH_PRIMITIVE_ROLE",
-            "UNRESTRICTED_API", "NO_APP_RESTRICTION", "EMPTY_APP_RESTRICTION", "NOT_ENFORCED", "HAS_429"}
+            "UNRESTRICTED_API", "NO_APP_RESTRICTION", "EMPTY_APP_RESTRICTION", "NOT_ENFORCED", "HAS_429",
+            "RISKY_PERMISSIONS", "ROLE_UNREADABLE"}
 
     def sheet(ws, header, body, flag_col=None):
         ws.append(header)
@@ -129,7 +136,7 @@ def make_xlsx(data, rows, dst):
 
     sheet(wb.create_sheet("Semua Data"), COLS, rows, flag_col=6)
     names = {"projects": "Project", "cloudrun": "Cloud Run", "service_accounts": "Service Account", "sa_keys": "SA Key",
-             "iam_bindings": "IAM", "api_keys": "API Key", "org_policies": "Org Policy", "ai_traffic": "AI Traffic", "errors": "Error"}
+             "iam_bindings": "IAM", "iam_hierarchy": "IAM Warisan", "roles": "Role", "api_keys": "API Key", "org_policies": "Org Policy", "ai_traffic": "AI Traffic", "errors": "Error"}
     for key in ORDER:
         recs = data.get(key, [])
         if not recs:

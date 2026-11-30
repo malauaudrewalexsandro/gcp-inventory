@@ -5,6 +5,7 @@ google-cloud-iam
 google-cloud-storage
 google-cloud-api-keys
 google-cloud-org-policy
+google-cloud-bigquery
 google-auth
 requests
 openpyxl
