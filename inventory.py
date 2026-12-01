@@ -106,7 +106,7 @@ RISKY_PERMISSIONS = {
 RISKY_PERMISSION_SUFFIXES = (".setIamPolicy",)
 
 PROJECT_FIELDS = ["project_id", "project_number", "display_name", "state", "parent",
-                  "billing_account", "billing_enabled", "create_time", "labels"]
+                  "billing_account", "billing_enabled", "create_time", "labels", "org_id", "org_name", "folder_path"]
 RUN_FIELDS = ["project_id", "kind", "name", "location", "uri", "image", "service_account",
               "ingress", "creator", "create_time", "update_time", "labels"]
 SA_FIELDS = ["project_id", "email", "unique_id", "display_name", "disabled", "user_managed_key_count"]
@@ -163,17 +163,11 @@ def init_clients(need_storage):
             CHECKS = CHECKS - {"traffic"}
 
 
-def _api_disabled(e):
-    t = str(e)
-    return "has not been used in project" in t or "SERVICE_DISABLED" in t or "it is disabled" in t
-
-
 def err(project, step, e):
-    if _api_disabled(e):
-        # API belum aktif di project ini = tidak ada resource, bukan error
+    msg = f"{type(e).__name__}: {e}".replace("\n", " ")[:300]
+    if step.startswith("run_") and ("has not been used" in msg or "SERVICE_DISABLED" in msg or "is disabled" in msg):
         log.info("[%s] %s dilewati: API tidak aktif", project, step)
         return
-    msg = f"{type(e).__name__}: {e}".replace("\n", " ")[:300]
     ERRORS.append({"project_id": project, "step": step, "error": msg})
     log.warning("[%s] %s gagal: %s", project, step, msg)
 
@@ -408,6 +402,35 @@ def collect_ancestors(projects):
             else:
                 break
     return found
+
+
+def enrich_hierarchy(projects):
+    """Tambahkan org_id, org_name dan folder_path (nama folder, bukan ID) ke tiap project. Hasil di-cache."""
+    org_cache = {}
+    for p in projects:
+        names, cur, org_id, org_name = [], p.get("parent", ""), "", ""
+        while cur:
+            if cur.startswith("folders/"):
+                try:
+                    info = _folder_info(cur)
+                except Exception as e:
+                    err("-", f"hierarchy:get_folder:{cur}", e)
+                    break
+                names.append(info["display_name"])
+                cur = info["parent"]
+            elif cur.startswith("organizations/"):
+                org_id = cur
+                if cur not in org_cache:
+                    try:
+                        org_cache[cur] = ORGS.get_organization(name=cur).display_name
+                    except Exception as e:
+                        err("-", f"hierarchy:get_org:{cur}", e)
+                        org_cache[cur] = ""
+                org_name = org_cache[cur]
+                break
+            else:
+                break
+        p["org_id"], p["org_name"], p["folder_path"] = org_id, org_name, " / ".join(reversed(names))
 
 
 def hierarchy_iam(projects):
@@ -764,6 +787,7 @@ def main():
     if args.limit:
         projects = projects[: args.limit]
     log.info("Project terlihat: %d", len(projects))
+    enrich_hierarchy(projects)  # nama organisasi + path folder untuk tiap project
 
     def work(p):
         pid = p["project_id"]

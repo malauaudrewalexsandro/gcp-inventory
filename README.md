@@ -50,3 +50,11 @@ Organization/folder: browser, resourcemanager.folderViewer, iam.securityReviewer
 orgpolicy.policyViewer, monitoring.viewer, (cloudasset.viewer untuk rencana berikutnya). Billing account: billing.viewer.
 Mode job: run.invoker pada job. BigQuery (jika dipakai): bigquery.dataEditor pada dataset + bigquery.jobUser pada project.
 Jika scope menghasilkan 0 project dengan error "scope:list_projects/list_folders", role melihat project/folder belum ada.
+
+## Perubahan (rapihin laporan)
+- inventory.py: tiap project punya `org_id`, `org_name` (nama organisasi) dan `folder_path` (nama folder).
+- to_csv.py: Excel jadi SATU sheet "Laporan Audit": banner + kartu ringkasan di atas, lalu blok per project
+  (baris pita berisi nama project, project ID, org/folder, billing, jumlah resource, jumlah temuan; temuannya di bawahnya).
+  Blok bisa dilipat lewat tombol 1/2 di kiri. Project tanpa temuan tetap muncul dengan tanda "bersih".
+- CSV ramping untuk BigQuery: findings.csv (11 kolom) dan projects.csv (13 kolom). run_id, level, billing_account, state dibuang.
+- Severity diatur di tabel FLAG_INFO di atas to_csv.py.
