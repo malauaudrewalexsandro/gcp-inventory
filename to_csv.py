@@ -1,4 +1,4 @@
-"""Convert inventory.json into a SINGLE-SHEET Excel report + 2 lean CSVs ready for BigQuery.
+"""Convert inventory.json into a SINGLE-SHEET Excel report + 4 CSVs ready for BigQuery.
 
 Usage:  python to_csv.py                       (automatically picks the latest inventory.json in out/)
         python to_csv.py path/inventory.json   (or point to a specific file)
@@ -7,12 +7,17 @@ Output (same folder as inventory.json):
   inventory_report.xlsx : 1 sheet "Audit Report" (summary on top, then collapsible per-project blocks)
   findings.csv          : 1 row per finding (audit evidence, ready for `bq load`)
   projects.csv          : 1 row per project (context + finding counts)
+  runs.csv              : 1 row per scan (scope, tool version, completeness, file hashes)
+  run_errors.csv        : 1 row per failed collection step (proves what could NOT be read)
 """
-import csv, glob, json, os, sys
+import csv, glob, hashlib, json, os, sys
 from collections import Counter, defaultdict
 
 # Set to True to also report IAM bindings inherited from the organization/folder level.
 INCLUDE_INHERITED = False
+
+# Written to every CSV row so the origin of each record is traceable.
+SOURCE_SYSTEM = "gcp-inventory"
 
 SEV_ORDER = {"High": 0, "Medium": 1, "Low": 2}
 
@@ -37,11 +42,16 @@ FLAG_INFO = {
 }
 INFO_ONLY = {"CUSTOM_ROLE", "AI_API_ALLOWED"}
 
-FINDING_COLS = ["run_id", "run_date", "severity", "category", "org_name", "folder_path", "project_id", "project_name",
-                "object", "finding", "detail", "flags"]
-PROJECT_COLS = ["run_id", "run_date", "org_name", "folder_path", "project_id", "project_name", "billing_enabled",
-                "cloudrun_count", "service_accounts", "user_managed_keys", "api_keys", "findings_high",
-                "findings_medium", "findings_low"]
+FINDING_COLS = ["run_id", "run_ts", "run_date", "source_system", "finding_id", "severity", "category", "level", "org_name", "folder_path",
+                "project_id", "project_name", "object", "finding", "detail", "flags"]
+PROJECT_COLS = ["run_id", "run_ts", "run_date", "source_system", "org_name", "folder_path", "project_id", "project_name", "state",
+                "billing_enabled", "billing_account", "cloudrun_count", "service_accounts", "user_managed_keys",
+                "api_keys", "iam_bindings", "findings_high", "findings_medium", "findings_low"]
+RUN_COLS = ["run_id", "run_ts", "run_date", "source_system", "scope", "tool_version", "schema_version", "completeness_status",
+            "projects_scanned", "error_count", "findings_total", "findings_high", "findings_medium", "findings_low",
+            "service_accounts", "user_managed_keys", "api_keys", "iam_bindings_scanned", "inherited_iam_included",
+            "extra_checks", "source_sha256", "findings_csv_sha256", "projects_csv_sha256"]
+RUN_ERR_COLS = ["run_id", "run_ts", "run_date", "source_system", "project_id", "step", "error"]
 
 
 def flag_list(s):
@@ -75,7 +85,8 @@ def lst(v):
 
 def build(data):
     meta = data.get("meta") or {}
-    run_id, run_date = meta.get("run_id", ""), (meta.get("run_date_wib", "") or "")[:10]
+    run_id, run_ts = meta.get("run_id", ""), meta.get("run_date_wib", "") or ""
+    run_date = run_ts[:10]
     projects = {p["project_id"]: p for p in data.get("projects", [])}
     orgs = Counter(p.get("org_name") or p.get("org_id") or "" for p in projects.values())
     main_org = orgs.most_common(1)[0][0] if orgs else ""
@@ -91,9 +102,12 @@ def build(data):
         if not d:
             return
         sev, text, raw = d
-        row = {"run_id": run_id, "run_date": run_date, "severity": sev, "category": category, "level": level,
+        row = {"run_id": run_id, "run_ts": run_ts, "run_date": run_date, "severity": sev, "category": category, "level": level,
                "object": obj, "finding": text, "detail": detail, "flags": raw}
         row.update(base)
+        # stable id: the same issue keeps the same id across runs (used to track open/closed over time)
+        key = "|".join([row["project_id"], category, str(obj), text, str(detail).split(" | ")[0]])
+        row["finding_id"] = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         findings.append(row)
 
     risky_perm = {r["role"]: r.get("risky_permissions") or [] for r in data.get("roles", [])}
@@ -147,7 +161,7 @@ def build(data):
     prow = []
     for pid, p in projects.items():
         c = ctx(pid)
-        prow.append({"run_id": run_id, "run_date": run_date, **c, "state": p.get("state", ""),
+        prow.append({"run_id": run_id, "run_ts": run_ts, "run_date": run_date, **c, "state": p.get("state", ""),
                      "billing_enabled": p.get("billing_enabled", ""), "billing_account": (p.get("billing_account") or "").replace("billingAccounts/", ""),
                      "cloudrun_count": c_run[pid], "service_accounts": c_sa[pid], "user_managed_keys": c_key[pid],
                      "api_keys": c_api[pid], "iam_bindings": c_iam[pid], "findings_high": cnt[pid]["High"],
@@ -156,11 +170,45 @@ def build(data):
     return meta, main_org, findings, prow
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_runs(data, meta, findings, prow, src_hash, f_hash, p_hash):
+    """One row per scan. completeness_status tells an auditor whether the scan could see everything."""
+    errors = data.get("errors", []) or []
+    run_ts = meta.get("run_date_wib", "") or ""
+    if not prow or any(str(e.get("step", "")).startswith("scope") for e in errors):
+        status = "PARTIAL"                # the list of projects/folders itself may be incomplete
+    elif errors:
+        status = "COMPLETE_WITH_ERRORS"   # all projects seen, but some checks could not be read
+    else:
+        status = "COMPLETE"
+    sev = Counter(f["severity"] for f in findings)
+    run_row = {
+        "run_id": meta.get("run_id", ""), "run_ts": run_ts, "run_date": run_ts[:10], "scope": meta.get("scope", ""),
+        "tool_version": meta.get("version", ""), "schema_version": meta.get("schema_version", ""),
+        "completeness_status": status, "projects_scanned": len(prow), "error_count": len(errors),
+        "findings_total": len(findings), "findings_high": sev["High"], "findings_medium": sev["Medium"],
+        "findings_low": sev["Low"], "service_accounts": meta.get("service_accounts", ""),
+        "user_managed_keys": meta.get("user_managed_keys", ""), "api_keys": meta.get("api_keys", ""),
+        "iam_bindings_scanned": meta.get("iam_bindings", ""), "inherited_iam_included": INCLUDE_INHERITED,
+        "extra_checks": ",".join(meta.get("extra_checks", []) or []), "source_sha256": src_hash,
+        "findings_csv_sha256": f_hash, "projects_csv_sha256": p_hash}
+    err_rows = [{"run_id": meta.get("run_id", ""), "run_ts": run_ts, "run_date": run_ts[:10], "project_id": e.get("project_id", ""),
+                 "step": e.get("step", ""), "error": e.get("error", "")} for e in errors]
+    return run_row, err_rows
+
+
 def write_csv(path, cols, rows):
     with open(path, "w", newline="", encoding="utf-8") as f:  # no BOM: safe for bq load
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
-        w.writerows(rows)
+        w.writerows({**r, "source_system": SOURCE_SYSTEM} for r in rows)
 
 
 def write_xlsx(path, data, meta, org, findings, prow):
@@ -316,7 +364,14 @@ def main():
     folder = os.path.dirname(src)
     write_csv(os.path.join(folder, "findings.csv"), FINDING_COLS, findings)
     write_csv(os.path.join(folder, "projects.csv"), PROJECT_COLS, prow)
-    print(f"OK: findings.csv ({len(findings)} rows), projects.csv ({len(prow)} rows)")
+    run_row, err_rows = build_runs(data, meta, findings, prow, sha256_file(src),
+                                   sha256_file(os.path.join(folder, "findings.csv")),
+                                   sha256_file(os.path.join(folder, "projects.csv")))
+    write_csv(os.path.join(folder, "runs.csv"), RUN_COLS, [run_row])
+    write_csv(os.path.join(folder, "run_errors.csv"), RUN_ERR_COLS, err_rows)
+    print(f"OK: findings.csv ({len(findings)} rows), projects.csv ({len(prow)} rows), runs.csv (1 row), "
+          f"run_errors.csv ({len(err_rows)} rows)")
+    print(f"Scan completeness: {run_row['completeness_status']}")
     try:
         write_xlsx(os.path.join(folder, "inventory_report.xlsx"), data, meta, org, findings, prow)
         print("OK: inventory_report.xlsx")

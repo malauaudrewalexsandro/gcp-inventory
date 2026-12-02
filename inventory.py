@@ -285,8 +285,8 @@ def list_run(pid):
                 })
         except Exception as e:
             err(pid, f"run_jobs:{region}", e)
-            if type(e).__name__ in ("PermissionDenied", "Forbidden"):
-                break  # tidak ada akses / API mati di project ini, tidak perlu cek region lain
+            if type(e).__name__ in ("PermissionDenied", "Forbidden", "ServiceUnavailable", "DeadlineExceeded", "RetryError"):
+                break  # no access / API disabled / network down for this project: stop, the error is recorded once
     return rows
 
 
