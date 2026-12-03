@@ -1,0 +1,2 @@
+run_id,run_ts,run_date,source_system,org_name,folder_path,project_id,project_name,state,billing_enabled,billing_account,cloudrun_count,service_accounts,user_managed_keys,api_keys,iam_bindings,findings_high,findings_medium,findings_low
+20261202T173303,2026-12-02T17:33:03.226254+07:00,2026-12-02,gcp-inventory,deanworks.cloud,Development,prj-ops-dev-512721,prj-ops-dev,ACTIVE,True,019363-0A57BB-FDFCDC,0,2,0,1,10,6,1,0

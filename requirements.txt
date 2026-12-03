@@ -9,3 +9,5 @@ google-cloud-bigquery
 google-auth
 requests
 openpyxl
+python-dotenv[cli]
+google-cloud-bigquery

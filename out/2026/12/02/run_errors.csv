@@ -1,0 +1,2 @@
+run_id,run_ts,run_date,source_system,project_id,step,error
+20261202T173303,2026-12-02T17:33:03.226254+07:00,2026-12-02,gcp-inventory,prj-ops-dev-512721,run_jobs:me-central2,"PermissionDenied: 403 Permission denied on 'locations/me-central2' (or it may not exist). [reason: ""LOCATION_POLICY_VIOLATED"" domain: ""googleapis.com"" metadata {   key: ""service""   value: ""run.googleapis.com"" } metadata {   key: ""location""   value: ""me-central2"" } metadata {   key: ""consumer""   valu"
