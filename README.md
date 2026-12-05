@@ -51,15 +51,111 @@ tests/
 | Bagian 2 poin 2 — Organization Policy | `inventory/collectors/orgpolicy.py` |
 | Bagian 2 poin 3 — Active users & IAM roles | `inventory/collectors/iam.py`, `hierarchy.py`, `roles.py` |
 
+## Persiapan lingkungan (venv)
+
+Semua perintah dijalankan di dalam **virtual environment (venv)** supaya library proyek tidak bercampur
+dengan Python global. Folder `.venv` dibuat sekali per mesin dan **tidak di-commit** ke Git.
+
+### 1. Buat venv (sekali saja)
+
+Windows (PowerShell), dari folder root repo:
+
+```powershell
+python -m venv .venv
+```
+
+Linux / macOS / Cloud Shell:
+
+```bash
+python3 -m venv .venv
+```
+
+### 2. Aktifkan venv (setiap membuka terminal baru)
+
+| Sistem | Perintah |
+|---|---|
+| Windows PowerShell | `.\.venv\Scripts\Activate.ps1` |
+| Windows CMD | `.venv\Scripts\activate.bat` |
+| Linux / macOS / Cloud Shell | `source .venv/bin/activate` |
+
+Kalau berhasil, prompt diawali `(.venv)`. Untuk keluar dari venv: `deactivate`.
+
+Jika PowerShell menolak dengan pesan *running scripts is disabled*, jalankan sekali:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+### 3. Pasang library
+
+```bash
+pip install -r requirements.txt
+pip install "python-dotenv[cli]"   # hanya untuk lokal: membaca file .env
+```
+
+`python-dotenv` tidak dibutuhkan di Cloud Run Job, karena di sana nilai env diatur di konfigurasi job.
+
+### 4. Isi file `.env` (lokal saja)
+
+Buat `.env` di folder root repo (sejajar dengan `inventory/`). Contoh untuk lab:
+
+```env
+SCOPE=projects/<project-id>
+BUCKET=<bucket-milik-sendiri>
+BQ_DATASET=<project>.<dataset_mentah>
+REPORT_BQ_DATASET=<project>.<dataset_bersih>
+ALLOWED_DOMAINS=mii.co.id,metrodata.co.id
+```
+
+Selalu isi `SCOPE` saat menjalankan dari laptop. Tanpa `SCOPE`, script membaca **semua** project yang
+terlihat oleh akunmu, termasuk project di luar lingkup uji.
+
+### 5. Login (Application Default Credentials)
+
+Script memakai ADC. Jangan mengunduh key JSON service account. Pakai impersonation:
+
+```bash
+gcloud auth application-default login --impersonate-service-account=<sa>@<project>.iam.gserviceaccount.com
+```
+
+Akunmu butuh role **Service Account Token Creator** pada SA tersebut. Pastikan API yang dipakai
+(Resource Manager, Cloud Run, IAM, API Keys, Org Policy, Monitoring, BigQuery) aktif di *quota project* ADC.
+
+### 6. Pastikan `.gitignore` berisi
+
+```
+.venv/
+.env
+out/
+__pycache__/
+```
+
 ## Cara menjalankan
 
-Jalankan dari **folder root repo** (folder yang berisi `inventory/`, `report/`, `common/`).
+Jalankan dari **folder root repo** (folder yang berisi `inventory/`, `report/`, `common/`), dengan venv aktif.
+
+Windows: `dotenv run` dari Python global tidak melihat library di venv. Panggil Python milik venv secara langsung:
+
+```powershell
+dotenv run -- .\.venv\Scripts\python.exe -m inventory --local --force
+.\.venv\Scripts\python.exe -m report
+```
+
+Linux / Cloud Shell (venv aktif):
+
+```bash
+dotenv run -- python -m inventory --local --force
+python -m report
+```
 
 | Dulu | Sekarang |
 |---|---|
 | `python inventory.py --local --force` | `python -m inventory --local --force` |
 | `python to_csv.py` | `python -m report` |
 | `python to_csv.py path/inventory.json` | `python -m report path/inventory.json` |
+
+Setiap run memiliki `run_id` yang tercatat di metadata hasil. ID yang sama ditampilkan pada log
+`Selesai` paling akhir, misalnya `run_id=20261205T133324`, untuk memudahkan pencarian run terkait.
 
 Semua argumen CLI dan environment variable **sama persis** dengan versi lama.
 
@@ -88,13 +184,28 @@ untuk memastikan job berjalan dan file muncul di bucket.
 - **Logika spike dipisah jadi fungsi murni** (`to_hourly`, `summarize`, `detect_flags` di `traffic.py`)
   supaya bisa diuji dengan angka buatan tanpa mengirim request ke Gemini/Vertex AI.
 
+## Masalah umum di lokal
+
+| Gejala | Penyebab & solusi |
+|---|---|
+| `ModuleNotFoundError: No module named 'google'` | venv belum aktif, atau `dotenv run` memakai Python global. Aktifkan venv, atau pakai `.\.venv\Scripts\python.exe`. |
+| `No module named inventory` | Perintah tidak dijalankan dari folder root repo. |
+| Nilai di `.env` tidak terbaca | Jalankan lewat `dotenv run -- …`. Python biasa tidak membaca `.env` dengan sendirinya. |
+| `DefaultCredentialsError` | ADC belum dibuat. Jalankan perintah login di langkah 5. |
+| `SERVICE_DISABLED` / `has not been used in project` | API belum aktif di quota project ADC. Aktifkan API tersebut, atau set quota project yang benar dengan `gcloud auth application-default set-quota-project <project>`. |
+| `python3` tidak dikenal di Windows | Di Windows pakai `python` atau `py`. |
+
 ## Pengujian
 
 ### Unit test (tanpa akses GCP, tanpa library google-cloud)
 
+Dengan venv aktif:
+
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+Windows tanpa mengaktifkan venv: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`
 
 Beberapa test sengaja mendokumentasikan **perilaku yang diketahui** sebagai temuan QA, misalnya burst trafik
 yang hanya 1–2 jam, atau trafik tinggi yang konstan, tidak memicu flag SPIKE.

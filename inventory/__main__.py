@@ -232,10 +232,10 @@ def main():
         save_split(projects, data, hier_rows, role_rows, summary, args)
     else:
         inventory_text = save_single(summary, datasets, args.local)  # default: SATU file per run
-    log.info("Selesai. error per-project: %d (lihat bagian errors)", len(state.ERRORS))
-
     # --- 9. (Opsional) Lapisan data BERSIH ke BigQuery: temuan ber-severity, partisi per tanggal ---
     publish_clean_layer(inventory_text)
+    log.info("Selesai. error per-project: %d (lihat bagian errors). run_id=%s",
+             len(state.ERRORS), config.RUN_ID)
 
 
 def publish_clean_layer(inventory_text):
