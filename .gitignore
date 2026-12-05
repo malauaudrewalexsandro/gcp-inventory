@@ -1,2 +1,13 @@
-.venv*
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual env
+.venv/
+
+# Secrets
 .env
+
+# Output hasil generate (sesuaikan kalau memang perlu di-commit)
+inventory/output/
+out/
