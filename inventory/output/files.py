@@ -5,13 +5,16 @@ import json
 import os
 
 from .. import config, state
+
+# Folder out selalu di root project (sebelah folder inventory/ dan report/), tidak ikut folder terminal.
+OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "out"))
 from ..util import log
 
 
 def _write(path, data, content_type, local):
     """Tulis satu file. local=True -> ./out/<path>; local=False -> upload ke bucket."""
     if local:
-        full = os.path.join("out", path)
+        full = os.path.join(OUT_DIR, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(data)

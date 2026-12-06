@@ -15,6 +15,9 @@ import sys
 from .excel import write_xlsx
 from .pipeline import build_all
 
+# Folder out selalu di root project, tidak ikut folder terminal.
+OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out"))
+
 
 def parse_args():
     ap = argparse.ArgumentParser(prog="python -m report")
@@ -29,7 +32,7 @@ def find_source(arg):
     """Path inventory.json: dari argumen, atau file terbaru di out/ (hasil mode --local)."""
     if arg:
         return arg
-    files = sorted(glob.glob("out/**/inventory.json", recursive=True), key=os.path.getmtime)
+    files = sorted(glob.glob(os.path.join(OUT_DIR, "**", "inventory.json"), recursive=True), key=os.path.getmtime)
     if not files:
         sys.exit("inventory.json not found in out/")
     return files[-1]
