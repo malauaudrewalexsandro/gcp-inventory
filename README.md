@@ -1,60 +1,118 @@
-# GCP Inventory v4 (READ-ONLY)
+# gcp-inventory (struktur modular)
 
-Audit inventory dan keamanan Google Cloud. Hanya MEMBACA resource yang diaudit.
-Penulisan hanya ke hasil: folder `out/` (--local), bucket Cloud Storage (mode job), dan (opsional) dataset BigQuery.
+Refactor dari `inventory.py` (v4) dan `to_csv.py` menjadi beberapa modul. **Perilaku dan output tidak berubah**:
+sudah diuji regresi berdampingan dengan versi lama (lihat bagian *Pengujian*).
 
-## Isi
-- inventory.py : script utama
-- to_csv.py    : inventory.json -> 1 CSV + 1 Excel rapi
-- requirements.txt, Dockerfile, .dockerignore
+## Struktur
 
-## Yang baru di v4
-1. **Scope**: `--scope organizations/ID` | `folders/ID` | `projects/ID` (boleh beberapa, pisah koma; atau env SCOPE).
-   Folder ditelusuri rekursif. Tanpa scope = semua project yang terlihat oleh akun.
-2. **Deteksi role admin lebih luas**: nama role berakhiran Admin/admin (compute.admin, storage.admin, bigquery.admin,
-   compute.instanceAdmin.v1, dst) + 4 role IAM lama. Tambahan sendiri: env ADMIN_ROLES_EXTRA.
-3. **Custom role**: isi izin tiap role dibaca. Role (bawaan atau custom) yang memuat izin berbahaya
-   (`*.setIamPolicy`, `iam.serviceAccounts.actAs`, `getAccessToken`, `signBlob/signJwt`, `iam.serviceAccountKeys.create`,
-   `iam.roles.create/update`, `orgpolicy.policy.set`, `*.projects.delete`) diberi flag `RISKY_PERMISSIONS`,
-   walau namanya tidak mengandung "admin". Tambahan: env RISKY_PERMISSIONS_EXTRA. Dataset baru: `roles`.
-4. **IAM warisan**: IAM di level folder dan organisasi (dataset `iam_hierarchy`), diwarisi semua project di bawahnya.
-5. **Org Policy**: ditambah `iam.managed.disableServiceAccountKeyCreation` (versi managed), upload key, OS Login,
-   public access prevention GCS, public IP Cloud SQL, dll (10 constraint). Tambahan: env ORG_CONSTRAINTS_EXTRA="nama:bool,nama2:list".
-6. **BigQuery (opsional)**: `--bq-dataset project.dataset` (atau env BQ_DATASET). Tiap run di-APPEND (ada run_id, run_at, scope),
-   tabel dibuat otomatis, dataset harus sudah ada. Semua kolom STRING kecuali run_at (TIMESTAMP). BELUM diuji ke BigQuery asli.
+```
+common/
+  flags.py            katalog flag: severity & deskripsi (dipakai inventory dan report)
 
-## Uji coba
-    python -m venv .venv ; .venv\Scripts\Activate.ps1        (Windows)   |  source .venv/bin/activate (Linux/Cloud Shell)
-    pip install -r requirements.txt
-    gcloud auth application-default login
-    gcloud auth application-default set-quota-project <project-id>
-    python inventory.py --local --force --scope organizations/<ORG_ID>
-    python to_csv.py
+inventory/            pengumpul data (dulu inventory.py)
+  __main__.py         alur utama: argumen CLI, cek jadwal, orkestrasi
+  config.py           konstanta & environment variable
+  state.py            state bersama satu run (client API, ERRORS, CHECKS/SCOPE aktif)
+  util.py             logging, err(), iso()
+  clients.py          pembuatan client Google Cloud
+  flags.py            aturan flag binding IAM (fungsi murni)
+  collectors/
+    projects.py       daftar project (sesuai SCOPE) + billing
+    hierarchy.py      nama org/folder per project + IAM warisan folder/org
+    cloudrun.py       Cloud Run services & jobs
+    iam.py            service account, user-managed key, IAM binding project
+    roles.py          analisis isi permission role (deteksi role berbahaya / custom role)
+    apikeys.py        API key & restriksinya
+    orgpolicy.py      status organization policy efektif
+    traffic.py        trafik API AI per credential & response code
+  output/
+    files.py          simpan JSON/CSV ke ./out atau bucket
+    bigquery.py       tulis ke BigQuery (opsional)
 
-Hasil: out/YYYY/MM/DD/inventory.json, inventory_report.csv, inventory_report.xlsx
+report/               pembuat laporan (dulu to_csv.py)
+  __main__.py         alur utama
+  config.py           INCLUDE_INHERITED, SOURCE_SYSTEM, kolom CSV
+  findings.py         inventory.json -> daftar temuan + ringkasan per project
+  runs.py             runs.csv, run_errors.csv, hash file, penulis CSV
+  excel.py            inventory_report.xlsx
 
-## Opsi
-    --scope S        batasi cakupan (lihat di atas)
-    --bq-dataset D   tulis juga ke BigQuery (project.dataset)
-    --checks LIST    apikeys,orgpolicy,traffic,roles,hierarchy (default: semuanya)
-    --local --force --limit N --no-audit --split
+tests/
+  test_units.py       unit test logika murni (tanpa akses GCP)
+  regression/         uji regresi versi lama vs baru dengan API Google palsu
+```
 
-## Flag
-IAM: PRIMITIVE_ROLE, ADMIN_ROLE, CUSTOM_ROLE (informasi), RISKY_PERMISSIONS, EXTERNAL_DOMAIN, PUBLIC, DELETED_MEMBER, SA_WITH_PRIMITIVE_ROLE
-Key SA: USER_MANAGED_KEY, KEY_OLDER_THAN_90D, NO_EXPIRY
-API key: UNRESTRICTED_API, NO_APP_RESTRICTION, EMPTY_APP_RESTRICTION (AI_API_ALLOWED = informasi)
-Org Policy: NOT_ENFORCED | Trafik AI: HAS_429, SPIKE_200, SPIKE_429
+### Pemetaan ke Panduan Audit
 
-## Role read-only yang dibutuhkan
-Organization/folder: browser, resourcemanager.folderViewer, iam.securityReviewer, run.viewer, serviceusage.apiKeysViewer,
-orgpolicy.policyViewer, monitoring.viewer, (cloudasset.viewer untuk rencana berikutnya). Billing account: billing.viewer.
-Mode job: run.invoker pada job. BigQuery (jika dipakai): bigquery.dataEditor pada dataset + bigquery.jobUser pada project.
-Jika scope menghasilkan 0 project dengan error "scope:list_projects/list_folders", role melihat project/folder belum ada.
+| Bagian Panduan Audit | File |
+|---|---|
+| Step 1 — trafik AI per credential | `inventory/collectors/traffic.py` |
+| Step 2A — API key & restriksi | `inventory/collectors/apikeys.py` |
+| Step 2B — user-managed SA key | `inventory/collectors/iam.py` |
+| Bagian 2 poin 2 — Organization Policy | `inventory/collectors/orgpolicy.py` |
+| Bagian 2 poin 3 — Active users & IAM roles | `inventory/collectors/iam.py`, `hierarchy.py`, `roles.py` |
 
-## Perubahan (rapihin laporan)
-- inventory.py: tiap project punya `org_id`, `org_name` (nama organisasi) dan `folder_path` (nama folder).
-- to_csv.py: Excel jadi SATU sheet "Laporan Audit": banner + kartu ringkasan di atas, lalu blok per project
-  (baris pita berisi nama project, project ID, org/folder, billing, jumlah resource, jumlah temuan; temuannya di bawahnya).
-  Blok bisa dilipat lewat tombol 1/2 di kiri. Project tanpa temuan tetap muncul dengan tanda "bersih".
-- CSV ramping untuk BigQuery: findings.csv (11 kolom) dan projects.csv (13 kolom). run_id, level, billing_account, state dibuang.
-- Severity diatur di tabel FLAG_INFO di atas to_csv.py.
+## Cara menjalankan
+
+Jalankan dari **folder root repo** (folder yang berisi `inventory/`, `report/`, `common/`).
+
+| Dulu | Sekarang |
+|---|---|
+| `python inventory.py --local --force` | `python -m inventory --local --force` |
+| `python to_csv.py` | `python -m report` |
+| `python to_csv.py path/inventory.json` | `python -m report path/inventory.json` |
+
+Semua argumen CLI dan environment variable **sama persis** dengan versi lama.
+
+## Perubahan yang perlu dilakukan saat deploy
+
+Dockerfile harus menyalin ketiga folder paket dan menjalankan modulnya, misalnya:
+
+```dockerfile
+COPY common/ ./common/
+COPY inventory/ ./inventory/
+COPY report/ ./report/
+CMD ["python", "-m", "inventory"]
+```
+
+Sesuaikan dengan Dockerfile yang ada (base image, `WORKDIR`, `requirements.txt`). Setelah image baru
+di-build, update Cloud Run Job ke image tersebut lalu **Execute sekali dengan override `FORCE=1`**
+untuk memastikan job berjalan dan file muncul di bucket.
+
+## Catatan desain
+
+- **State bersama di `inventory/state.py`.** Client API, daftar error, dan CHECKS/SCOPE yang bisa berubah
+  saat runtime disimpan di satu modul dan diakses sebagai `state.NAMA`. Ini menggantikan variabel `global`
+  di versi lama tanpa mengubah perilaku.
+- **Katalog flag di `common/flags.py`.** Severity tiap flag kini di satu tempat. Kalau menambah flag baru
+  di inventory, daftarkan juga di sini; flag yang tidak terdaftar otomatis dianggap "Low" di laporan.
+- **Logika spike dipisah jadi fungsi murni** (`to_hourly`, `summarize`, `detect_flags` di `traffic.py`)
+  supaya bisa diuji dengan angka buatan tanpa mengirim request ke Gemini/Vertex AI.
+
+## Pengujian
+
+### Unit test (tanpa akses GCP, tanpa library google-cloud)
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Beberapa test sengaja mendokumentasikan **perilaku yang diketahui** sebagai temuan QA, misalnya burst trafik
+yang hanya 1–2 jam, atau trafik tinggi yang konstan, tidak memicu flag SPIKE.
+
+### Uji regresi (versi lama vs baru)
+
+Butuh `openpyxl`. Taruh `inventory.py` dan `to_csv.py` versi lama di satu folder, lalu:
+
+```bash
+python tests/regression/run_regression.py /path/ke/folder_versi_lama
+```
+
+Script ini memakai API Google palsu (`tests/regression/fake_google.py`) dengan data yang mencakup semua jenis
+flag dan error, menjalankan kedua versi di 10 skenario (default, scope, split, upload bucket, BigQuery, library
+hilang, jadwal dilewati, tanpa BUCKET, env tambahan, faktor spike rendah), lalu membandingkan seluruh output
+termasuk CSV dan isi Excel laporan (dengan `INCLUDE_INHERITED` False dan True).
+Hasil yang diharapkan: `10/10 skenario identik`.
+
+Jalankan ulang uji ini setiap kali kode diubah, untuk memastikan perubahan tidak menggeser hasil audit
+tanpa disengaja. Kalau perubahan memang disengaja (mis. menambah flag baru), uji regresi akan menunjukkan
+skenario mana yang berubah; periksa bahwa perbedaannya memang yang dimaksud.

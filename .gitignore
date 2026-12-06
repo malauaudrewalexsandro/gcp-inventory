@@ -1,4 +1,5 @@
-.venv/
+.venv*
+.env
 out/
 archive/
 __pycache__/
@@ -6,5 +7,9 @@ __pycache__/
 *.csv
 *.xlsx
 *.json
-.env
+~$*
 *.key
+env*.yaml
+.env.*
+!.env.example
+out_*/
